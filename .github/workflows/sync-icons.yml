@@ -1,0 +1,71 @@
+name: Sync macOS Icons Catalog
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install rasterizer and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin python3-pil
+
+      - name: Clone open-source macOS icon repositories
+        run: |
+          mkdir -p work/sources
+          git clone --depth 1 https://github.com/vinceliuice/MacTahoe-icon-theme.git work/sources/MacTahoe-icon-theme
+          git clone --depth 1 https://github.com/vinceliuice/WhiteSur-icon-theme.git work/sources/WhiteSur-icon-theme
+          git clone --depth 1 https://github.com/chris1111/IconSet-Tahoe-Style-Linux-Mac.git work/sources/IconSet-Tahoe-Style-Linux-Mac
+
+      - name: Build searchable icon catalog
+        run: |
+          python3 scripts/build_catalog.py \
+            --sources-dir work/sources \
+            --custom-dir custom \
+            --out-dir dist \
+            --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+
+      - name: Verify catalog output
+        run: |
+          python3 -c "
+          import json
+          with open('dist/index.json', encoding='utf-8') as f:
+              data = json.load(f)
+          count = data.get('count', 0)
+          icons = data.get('icons', [])
+          print(f'Catalog count={count}, len(icons)={len(icons)}')
+          assert count == len(icons), 'count mismatch'
+          assert count > 500, f'Expected > 500 icons, got {count}'
+          "
+          du -sh dist
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
